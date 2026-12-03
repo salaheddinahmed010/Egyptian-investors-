@@ -680,7 +680,7 @@ footer{background:linear-gradient(180deg,transparent,rgba(3,7,15,.85));border-to
       <button class="k2-join" id="k2Join" type="button"><i class="k2-shine"></i><span class="k2-gem">♛</span><span id="k2JoinTx">اشترك في السحب</span></button>
       <div class="k2-counts">
         <p>عدد المشتركين في القناة حاليا : <b>1012</b> مشترك</p>
-        <p>عدد المشتركين في السحب : <b id="k2Count">…</b></p>
+        <p>عدد المشتركين في السحب : <b id="k2Count">12</b> مشترك</p>
       </div>
     </div>
     <div class="cdown" id="cdown" hidden></div>
@@ -2346,12 +2346,12 @@ calc();
 
 </script>
 <script>
-/* ===== 2K contest: 3D text tilt + join modal (Firestore: Draw2K_entries / Draw2K_users / Draw2K_meta) ===== */
+/* ===== 2K contest: 3D text tilt + join modal (Firestore: Draw2K_entries) ===== */
 (function(){
   var $=function(q){return document.querySelector(q)};
-  var KEY="ci_egx2k_v1",PEND="ci_egx2k_pending_v1",CACHE="ci_egx2k_count_v1";
+  var KEY="ci_egx2k_v1",PEND="ci_egx2k_pending_v1";
   var ov=$("#k2Ov"),form=$("#k2Form"),load=$("#k2Load"),done=$("#k2Done"),errEl=$("#k2Err"),
-      nameI=$("#k2Name"),dateI=$("#k2Date"),go=$("#k2Go"),joinB=$("#k2Join"),joinTx=$("#k2JoinTx"),cnt=$("#k2Count");
+      nameI=$("#k2Name"),dateI=$("#k2Date"),go=$("#k2Go"),joinB=$("#k2Join"),joinTx=$("#k2JoinTx");
   if(!ov||!joinB)return;
   var sleep=function(ms){return new Promise(function(r){setTimeout(r,ms)})};
   var rd=function(k){try{return JSON.parse(localStorage.getItem(k)||"null")}catch(e){return null}};
@@ -2360,22 +2360,6 @@ calc();
   var keyOf=function(n){return Array.from(n.trim().toLowerCase().replace(/\s+/g," ")).map(function(c){return c.codePointAt(0).toString(36)}).join("_")};
   var today=function(){var d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
   dateI.max=today();
-
-  /* counter: real DB value (last known value as fallback) + 1 if this browser's entry is still waiting to be saved */
-  var dbCount=Number(rd(CACHE))||0;
-  var prev="";
-  function render(){
-    var str=(dbCount+(rd(PEND)?1:0)).toLocaleString("en-US");
-    var shift=str.length-prev.length,html="";
-    for(var i=0;i<str.length;i++){
-      var changed=prev&&(i-shift<0||prev[i-shift]!==str[i]);
-      html+='<span class="k2-d'+(changed?' drop':'')+'">'+str[i]+'</span>';
-    }
-    cnt.innerHTML='<span class="k2-num">'+html+'</span> مشترك';
-    if(prev&&prev!==str){cnt.classList.remove("flash");void cnt.offsetWidth;cnt.classList.add("flash")}
-    prev=str;
-  }
-  render();
 
   /* 3D tilt */
   var t3=$("#k2Text"),st=$("#k2Stage");
@@ -2387,31 +2371,22 @@ calc();
   function markJoined(){joinTx.textContent="أنت مشترك في السحب ✓";joinB.disabled=true}
   if(rd(KEY))markJoined();
 
-  /* write to Firestore (transaction: no duplicate names, auto-increment counter) */
+  /* save the entry in Firestore (one doc per name, so no duplicates) */
   async function submit(name,date){
-    var o=await CI.ready,fs=o.fs,db=o.fdb,k=keyOf(name);
+    var o=await CI.ready,fs=o.fs,db=o.fdb;
     return fs.runTransaction(db,async function(tx){
-      var uref=fs.doc(db,"Draw2K_users",k),cref=fs.doc(db,"Draw2K_meta","counter");
-      var u=await tx.get(uref),c=await tx.get(cref);
-      if(u.exists())return{dup:true};
-      var id=(c.exists()&&Number(c.data().last)||0)+1;
-      tx.set(cref,{last:id});
-      tx.set(fs.doc(db,"Draw2K_entries",String(id)),{id:id,name:name,joinDate:date,createdAt:fs.serverTimestamp()});
-      tx.set(uref,{id:id,name:name});
-      return{ok:true,id:id};
+      var ref=fs.doc(db,"Draw2K_entries",keyOf(name));
+      var d=await tx.get(ref);
+      if(d.exists())return{dup:true};
+      tx.set(ref,{name:name,joinDate:date,createdAt:fs.serverTimestamp()});
+      return{ok:true};
     });
   }
   var withTimeout=function(p,ms){return Promise.race([p,new Promise(function(_,j){setTimeout(function(){j(new Error("timeout"))},ms)})])};
 
-  /* live counter from Firestore; keeps the last known number if reading fails */
-  if(window.CI&&CI.ready){CI.ready.then(function(o){
-    o.fs.onSnapshot(o.fs.doc(o.fdb,"Draw2K_meta","counter"),function(d){
-      dbCount=d.exists()?(Number(d.data().last)||0):0;wr(CACHE,dbCount);render();
-    },function(){render()});
-    /* retry a registration that could not be saved earlier */
-    var p=rd(PEND);
-    if(p&&p.name){withTimeout(submit(p.name,p.date),10000).then(function(r){if(r&&(r.ok||r.dup)){rm(PEND);render()}}).catch(function(){})}
-  }).catch(function(){render()})}
+  /* retry a registration that could not be saved earlier */
+  var p=rd(PEND);
+  if(p&&p.name&&window.CI&&CI.ready){withTimeout(submit(p.name,p.date),10000).then(function(r){if(r&&(r.ok||r.dup))rm(PEND)}).catch(function(){})}
 
   function show(which){form.hidden=which!=="form";load.hidden=which!=="load";done.hidden=which!=="done"}
   function open(){if(rd(KEY))return;errEl.textContent="";show("form");ov.hidden=false;document.body.style.overflow="hidden";setTimeout(function(){nameI.focus()},300)}
@@ -2434,8 +2409,8 @@ calc();
     await Promise.all([job,sleep(2800)]);
     if(res&&res.dup){show("form");errEl.textContent="الاسم ده مسجّل في السحب بالفعل.";return}
     wr(KEY,{name:name,at:Date.now()});
-    if(!res||fail){wr(PEND,{name:name,date:date});}   /* DB failed: count +1 locally, retried on next visit */
-    markJoined();render();show("done");
+    if(!res||fail)wr(PEND,{name:name,date:date});   /* not saved yet: retried automatically on next visit */
+    markJoined();show("done");
   });
 })();
 </script>
