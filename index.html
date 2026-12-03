@@ -2340,10 +2340,10 @@ calc();
 
 </script>
 <script>
-/* ===== 2K contest: 3D text tilt + join modal (Realtime Database: egx2k_draw) ===== */
+/* ===== 2K contest: 3D text tilt + join modal (Firestore: Draw2K_*) ===== */
 (function(){
   var $=function(q){return document.querySelector(q)};
-  var KEY="ci_egx2k_v1",ROOT="egx2k_draw";
+  var KEY="ci_egx2k_v1";
   var ov=$("#k2Ov"),form=$("#k2Form"),load=$("#k2Load"),done=$("#k2Done"),errEl=$("#k2Err"),
       nameI=$("#k2Name"),dateI=$("#k2Date"),go=$("#k2Go"),joinB=$("#k2Join"),joinTx=$("#k2JoinTx"),cnt=$("#k2Count");
   if(!ov||!joinB)return;
@@ -2365,9 +2365,9 @@ calc();
   function markJoined(){joinTx.textContent="أنت مشترك في السحب ✓";joinB.disabled=true}
   if(saved())markJoined();
 
-  /* live counter */
+  /* live counter (Firestore: Draw2K_meta/counter) */
   if(window.CI&&CI.ready){CI.ready.then(function(o){
-    o.rt.onValue(o.rt.ref(o.rdb,ROOT+"/count"),function(s){cnt.textContent=(Number(s.val())||0).toLocaleString("en-US")+" مشترك"},function(){cnt.textContent="—"});
+    o.fs.onSnapshot(o.fs.doc(o.fdb,"Draw2K_meta","counter"),function(d){var n=d.exists()?Number(d.data().last)||0:0;cnt.textContent=n.toLocaleString("en-US")+" مشترك"},function(){cnt.textContent="—"});
   }).catch(function(){cnt.textContent="—"})}
 
   function show(which){form.hidden=which!=="form";load.hidden=which!=="load";done.hidden=which!=="done"}
@@ -2379,15 +2379,17 @@ calc();
   document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!ov.hidden)close()});
 
   async function submit(name,date){
-    var o=await CI.ready,rt=o.rt,k=keyOf(name);
-    var eref=rt.ref(o.rdb,ROOT+"/entries/"+k);
-    var res=await rt.runTransaction(eref,function(cur){
-      if(cur!==null)return;            /* already exists -> abort */
-      return{name:name,joinDate:date,createdAt:Date.now()};
+    var o=await CI.ready,fs=o.fs,db=o.fdb,k=keyOf(name);
+    return fs.runTransaction(db,async function(tx){
+      var uref=fs.doc(db,"Draw2K_users",k),cref=fs.doc(db,"Draw2K_meta","counter");
+      var u=await tx.get(uref),c=await tx.get(cref);
+      if(u.exists())return{dup:true};
+      var id=(c.exists()&&Number(c.data().last)||0)+1;
+      tx.set(cref,{last:id});
+      tx.set(fs.doc(db,"Draw2K_entries",String(id)),{id:id,name:name,joinDate:date,createdAt:fs.serverTimestamp()});
+      tx.set(uref,{id:id,name:name});
+      return{ok:true,id:id};
     });
-    if(!res.committed)return{dup:true};
-    await rt.runTransaction(rt.ref(o.rdb,ROOT+"/count"),function(n){return(n||0)+1});
-    return{ok:true};
   }
 
   go.addEventListener("click",async function(){
@@ -2401,7 +2403,7 @@ calc();
     var res=null,fail=null;
     var job=Promise.race([submit(name,date),new Promise(function(_,j){setTimeout(function(){j(new Error("timeout"))},15000)})]).then(function(r){res=r}).catch(function(e){fail=e});
     await Promise.all([job,sleep(2800)]);
-    if(fail||!res){show("form");errEl.textContent="تعذّر الاشتراك الآن — تأكد من الاتصال وقواعد Realtime Database ثم أعد المحاولة.";return}
+    if(fail||!res){show("form");errEl.textContent="تعذّر الاشتراك الآن — تأكد من الاتصال وقواعد Firestore ثم أعد المحاولة.";return}
     if(res.dup){show("form");errEl.textContent="الاسم ده مسجّل في السحب بالفعل.";return}
     mark({name:name,at:Date.now()});markJoined();show("done");
   });
